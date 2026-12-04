@@ -200,7 +200,7 @@ if [[ "${ENABLE_NVENC:-0}" == "1" ]]; then
     fi
   fi
   if pkg-config --exists ffnvcodec; then
-    CONFIG_FLAGS+=(--enable-ffnvcodec --enable-nvenc --enable-nvdec)
+    CONFIG_FLAGS+=(--enable-ffnvcodec)
     echo "Enabled NVIDIA NVENC/NVDEC headers: $NV_CODEC_HEADERS_VERSION"
   else
     echo "NVENC/NVDEC headers unavailable; continuing without NVIDIA support"
