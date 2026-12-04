@@ -1,4 +1,4 @@
-name: Build FFmpeg Full (Ubuntu 26.04 / seven architectures)
+name: Build FFmpeg Full (Ubuntu 26.04 / three architectures)
 
 on:
   workflow_dispatch:
@@ -83,59 +83,6 @@ jobs:
           compression-level: 0
           retention-days: 30
 
-  build-emulated:
-    name: Ubuntu 26.04 / ${{ matrix.arch }} (QEMU)
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: armhf
-            platform: linux/arm/v7
-          - arch: ppc64el
-            platform: linux/ppc64le
-          - arch: s390x
-            platform: linux/s390x
-          - arch: riscv64
-            platform: linux/riscv64
-    runs-on: ubuntu-26.04
-    timeout-minutes: 360
-    steps:
-      - name: Update and upgrade Ubuntu runner
-        run: |
-          sudo DEBIAN_FRONTEND=noninteractive apt-get update -y
-          sudo DEBIAN_FRONTEND=noninteractive apt-get upgrade -y
-          sudo DEBIAN_FRONTEND=noninteractive apt update -y
-          sudo DEBIAN_FRONTEND=noninteractive apt upgrade -y
-
-      - name: Check out build scripts
-        uses: actions/checkout@v4
-
-      - name: Enable QEMU user-mode emulation
-        uses: docker/setup-qemu-action@v3
-        with:
-          platforms: arm,ppc64le,s390x,riscv64
-
-      - name: Build inside the target Ubuntu 26.04 container
-        env:
-          FFMPEG_VERSION: ${{ github.event.inputs.ffmpeg_version || github.ref_name }}
-          PACKAGE_ARCH: ${{ matrix.arch }}
-          UBUNTU_BASELINE: ${{ env.UBUNTU_BASELINE }}
-          BUILD_JOBS: ${{ env.BUILD_JOBS }}
-          ENABLE_NVENC: '0'
-          NV_CODEC_HEADERS_VERSION: ${{ env.NV_CODEC_HEADERS_VERSION }}
-          ENABLE_AV2_REFERENCE: ${{ github.event.inputs.build_av2_reference == 'true' && '1' || '0' }}
-        run: |
-          docker run --rm             --platform "${{ matrix.platform }}"             --volume "${GITHUB_WORKSPACE}:/workspace"             --workdir /workspace             -e FFMPEG_VERSION             -e PACKAGE_ARCH             -e UBUNTU_BASELINE             -e BUILD_JOBS             -e ENABLE_NVENC             -e NV_CODEC_HEADERS_VERSION -e ENABLE_AV2_REFERENCE             ubuntu:26.04             bash -euc 'export DEBIAN_FRONTEND=noninteractive; apt-get update -y && apt-get upgrade -y && apt update -y && apt upgrade -y && bash scripts/install-deps.sh && bash scripts/build.sh'
-
-      - name: Upload architecture-specific artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: ffmpeg-emulated-${{ github.event.inputs.ffmpeg_version || github.ref_name }}-ubuntu${{ env.UBUNTU_BASELINE }}-${{ matrix.arch }}
-          path: dist/*
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 30
-
   release-native:
     name: Publish native builds (amd64 / amd64-v3 / arm64)
     if: startsWith(github.ref, 'refs/tags/')
@@ -170,30 +117,3 @@ jobs:
             release-assets/build-info-*.txt
             release-assets/install.sh
 
-  release-emulated:
-    name: Publish emulated builds (armhf / ppc64el / s390x / riscv64)
-    if: startsWith(github.ref, 'refs/tags/')
-    needs:
-      - build-emulated
-      - release-native
-    runs-on: ubuntu-26.04
-    steps:
-      - name: Download emulated architecture packages
-        uses: actions/download-artifact@v4
-        with:
-          pattern: ffmpeg-emulated-*
-          path: release-assets
-          merge-multiple: true
-
-      - name: Append emulated assets to GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          name: FFmpeg Full ${{ github.ref_name }}
-          generate_release_notes: false
-          files: |
-            release-assets/*.tar.gz
-            release-assets/*.zip
-            release-assets/*.tar.zst
-            release-assets/*.tar.xz
-            release-assets/*.sha256
-            release-assets/build-info-*.txt
