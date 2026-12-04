@@ -34,14 +34,26 @@ if [[ "${ID:-}" != ubuntu || "${VERSION_ID:-}" != "$UBUNTU_BASELINE" ]]; then
   exit 1
 fi
 
-# Install XZ support when possible. If this fails, use the .tar.gz fallback.
-if ! command -v xz >/dev/null 2>&1; then
-  echo "Installing XZ support (xz-utils)..."
+# Check and install optional archive extractors. tar/gzip support is provided by tar.
+# If package installation fails, continue with formats whose tools are available.
+MISSING_PACKAGES=()
+for tool_package in "xz:xz-utils" "zstd:zstd" "unzip:unzip"; do
+  tool_name="${tool_package%%:*}"
+  package_name="${tool_package#*:}"
+  if ! command -v "$tool_name" >/dev/null 2>&1; then
+    MISSING_PACKAGES+=("$package_name")
+  fi
+done
+if (( ${#MISSING_PACKAGES[@]} > 0 )); then
+  echo "Missing archive tools: ${MISSING_PACKAGES[*]}"
   if command -v apt-get >/dev/null 2>&1; then
-    apt-get update && apt-get install -y --no-install-recommends xz-utils \
-      || echo "Could not install xz-utils; will use .tar.gz if available."
+    if apt-get update && apt-get install -y --no-install-recommends "${MISSING_PACKAGES[@]}"; then
+      echo "Archive tools installed."
+    else
+      echo "Could not install all archive tools; available formats will still be tried."
+    fi
   else
-    echo "apt-get is unavailable; will use .tar.gz if available."
+    echo "apt-get is unavailable; only formats with existing extractors will be tried."
   fi
 fi
 
@@ -127,7 +139,7 @@ candidates = []
 
 # Prefer XZ for each CPU target. Keep tar.gz as a compatibility fallback.
 for arch in architectures:
-    for extension in ("tar.xz", "tar.gz"):
+    for extension in ("tar.xz", "tar.zst", "zip", "tar.gz"):
         suffix = f"-ubuntu{baseline}-{arch}-full.{extension}"
         package = next(
             (asset for asset in assets
@@ -153,7 +165,7 @@ for arch in architectures:
 if not candidates:
     available = "\n".join(
         asset["name"] for asset in assets
-        if asset["name"].endswith((".tar.xz", ".tar.gz"))
+        if asset["name"].endswith((".tar.xz", ".tar.zst", ".zip", ".tar.gz"))
     ) or "(no packages found)"
     raise SystemExit(
         f"No matching package for Ubuntu {baseline} / {', '.join(architectures)}. "
@@ -169,6 +181,14 @@ NEW_PREFIX=""
 while IFS=$'\t' read -r candidate_name candidate_url checksum_url; do
   if [[ "$candidate_name" == *.tar.xz ]] && ! command -v xz >/dev/null 2>&1; then
     echo "Skipping $candidate_name: XZ support is not available."
+    continue
+  fi
+  if [[ "$candidate_name" == *.tar.zst ]] && ! command -v zstd >/dev/null 2>&1; then
+    echo "Skipping $candidate_name: Zstandard support is not available."
+    continue
+  fi
+  if [[ "$candidate_name" == *.zip ]] && ! command -v unzip >/dev/null 2>&1; then
+    echo "Skipping $candidate_name: ZIP support is not available."
     continue
   fi
 
@@ -190,17 +210,32 @@ while IFS=$'\t' read -r candidate_name candidate_url checksum_url; do
 
   rm -rf "$TMP_DIR/extracted"
   mkdir -p "$TMP_DIR/extracted"
-  if [[ "$candidate_name" == *.tar.xz ]]; then
-    if ! tar -xJf "$TMP_DIR/$candidate_name" -C "$TMP_DIR/extracted"; then
-      echo "Could not extract $candidate_name; trying the .tar.gz fallback."
-      continue
-    fi
-  else
-    if ! tar -xzf "$TMP_DIR/$candidate_name" -C "$TMP_DIR/extracted"; then
-      echo "Could not extract $candidate_name; trying the next package."
-      continue
-    fi
-  fi
+  case "$candidate_name" in
+    *.tar.xz)
+      if ! tar -xJf "$TMP_DIR/$candidate_name" -C "$TMP_DIR/extracted"; then
+        echo "Could not extract $candidate_name; trying the next format."
+        continue
+      fi
+      ;;
+    *.tar.zst)
+      if ! tar --zstd -xf "$TMP_DIR/$candidate_name" -C "$TMP_DIR/extracted"; then
+        echo "Could not extract $candidate_name; trying the next format."
+        continue
+      fi
+      ;;
+    *.zip)
+      if ! unzip -q "$TMP_DIR/$candidate_name" -d "$TMP_DIR/extracted"; then
+        echo "Could not extract $candidate_name; trying the next format."
+        continue
+      fi
+      ;;
+    *.tar.gz)
+      if ! tar -xzf "$TMP_DIR/$candidate_name" -C "$TMP_DIR/extracted"; then
+        echo "Could not extract $candidate_name; trying the next format."
+        continue
+      fi
+      ;;
+  esac
 
   candidate_prefix="$TMP_DIR/extracted/opt/ffmpeg-full"
   package_valid=true
