@@ -84,10 +84,17 @@ done
 
 # Every bundled DSO searches beside itself; binaries search in ../lib.
 while IFS= read -r -d '' elf; do
+  # Ignore non-ELF files that happen to have a .so-like filename.
+  if ! readelf -h "$elf" >/dev/null 2>&1; then
+    echo "Skipping non-ELF runtime file: $elf"
+    continue
+  fi
+  echo "Patching runtime library RPATH: $(basename "$elf")"
   patchelf --set-rpath '$ORIGIN' "$elf"
 done < <(find "$LIBDIR" -maxdepth 1 -type f -name '*.so*' -print0)
 for executable in ffmpeg ffprobe ffplay avmenc avmdec; do
   [[ -x "$BINDIR/$executable" ]] || continue
+  echo "Patching executable RPATH: $executable"
   patchelf --set-rpath '$ORIGIN/../lib:$ORIGIN' "$BINDIR/$executable"
 done
 
