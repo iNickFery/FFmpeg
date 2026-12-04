@@ -48,6 +48,13 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 360
     steps:
+      - name: Update and upgrade Ubuntu runner
+        run: |
+          sudo DEBIAN_FRONTEND=noninteractive apt-get update -y
+          sudo DEBIAN_FRONTEND=noninteractive apt-get upgrade -y
+          sudo DEBIAN_FRONTEND=noninteractive apt update -y
+          sudo DEBIAN_FRONTEND=noninteractive apt upgrade -y
+
       - name: Check out build scripts
         uses: actions/checkout@v4
 
@@ -93,6 +100,13 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 360
     steps:
+      - name: Update and upgrade Ubuntu runner
+        run: |
+          sudo DEBIAN_FRONTEND=noninteractive apt-get update -y
+          sudo DEBIAN_FRONTEND=noninteractive apt-get upgrade -y
+          sudo DEBIAN_FRONTEND=noninteractive apt update -y
+          sudo DEBIAN_FRONTEND=noninteractive apt upgrade -y
+
       - name: Check out build scripts
         uses: actions/checkout@v4
 
@@ -111,7 +125,7 @@ jobs:
           NV_CODEC_HEADERS_VERSION: ${{ env.NV_CODEC_HEADERS_VERSION }}
           ENABLE_AV2_REFERENCE: ${{ github.event.inputs.build_av2_reference == 'true' && '1' || '0' }}
         run: |
-          docker run --rm             --platform "${{ matrix.platform }}"             --volume "${GITHUB_WORKSPACE}:/workspace"             --workdir /workspace             -e FFMPEG_VERSION             -e PACKAGE_ARCH             -e UBUNTU_BASELINE             -e BUILD_JOBS             -e ENABLE_NVENC             -e NV_CODEC_HEADERS_VERSION -e ENABLE_AV2_REFERENCE             ubuntu:26.04             bash -euc 'bash scripts/install-deps.sh && bash scripts/build.sh'
+          docker run --rm             --platform "${{ matrix.platform }}"             --volume "${GITHUB_WORKSPACE}:/workspace"             --workdir /workspace             -e FFMPEG_VERSION             -e PACKAGE_ARCH             -e UBUNTU_BASELINE             -e BUILD_JOBS             -e ENABLE_NVENC             -e NV_CODEC_HEADERS_VERSION -e ENABLE_AV2_REFERENCE             ubuntu:26.04             bash -euc 'export DEBIAN_FRONTEND=noninteractive; apt-get update -y && apt-get upgrade -y && apt update -y && apt upgrade -y && bash scripts/install-deps.sh && bash scripts/build.sh'
 
       - name: Upload architecture-specific artifact
         uses: actions/upload-artifact@v4
