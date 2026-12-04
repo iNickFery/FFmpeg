@@ -1,10 +1,10 @@
-name: Build FFmpeg Full (multi-architecture)
+name: Build FFmpeg Full (Ubuntu 26.04 / seven architectures)
 
 on:
   workflow_dispatch:
     inputs:
       ffmpeg_version:
-        description: 'FFmpeg release version (example: 9.1)'
+        description: 'Official FFmpeg release version (example: 9.1)'
         required: true
         default: '9.1'
         type: string
@@ -23,47 +23,104 @@ env:
   UBUNTU_BASELINE: '26.04'
   NV_CODEC_HEADERS_VERSION: n13.1.15.0
   BUILD_JOBS: '2'
-  ENABLE_NVENC: '1'
 
 jobs:
-  build:
+  build-native:
     name: Ubuntu 26.04 / ${{ matrix.arch }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - arch: x86_64
+          - arch: amd64
             runner: ubuntu-26.04
-          - arch: aarch64
+            enable_nvenc: '1'
+          - arch: amd64-v3
+            runner: ubuntu-26.04
+            enable_nvenc: '1'
+          - arch: arm64
             runner: ubuntu-26.04-arm
+            enable_nvenc: '1'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 360
-    env:
-      FFMPEG_VERSION: ${{ github.event.inputs.ffmpeg_version || github.ref_name }}
-      EXPECTED_ARCH: ${{ matrix.arch }}
     steps:
       - name: Check out build scripts
         uses: actions/checkout@v4
 
       - name: Install build dependencies
-        run: sudo bash scripts/install-deps.sh
+        env:
+          ENABLE_NVENC: ${{ matrix.enable_nvenc }}
+        run: sudo -E bash scripts/install-deps.sh
 
       - name: Build FFmpeg and package runtime libraries
+        env:
+          FFMPEG_VERSION: ${{ github.event.inputs.ffmpeg_version || github.ref_name }}
+          PACKAGE_ARCH: ${{ matrix.arch }}
+          UBUNTU_BASELINE: ${{ env.UBUNTU_BASELINE }}
+          BUILD_JOBS: ${{ env.BUILD_JOBS }}
+          ENABLE_NVENC: ${{ matrix.enable_nvenc }}
+          NV_CODEC_HEADERS_VERSION: ${{ env.NV_CODEC_HEADERS_VERSION }}
         run: bash scripts/build.sh
 
       - name: Upload architecture-specific artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ffmpeg-full-${{ env.FFMPEG_VERSION }}-ubuntu${{ env.UBUNTU_BASELINE }}-${{ matrix.arch }}
+          name: ffmpeg-full-${{ github.event.inputs.ffmpeg_version || github.ref_name }}-ubuntu${{ env.UBUNTU_BASELINE }}-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+
+  build-emulated:
+    name: Ubuntu 26.04 / ${{ matrix.arch }} (QEMU)
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: armhf
+            platform: linux/arm/v7
+          - arch: ppc64el
+            platform: linux/ppc64le
+          - arch: s390x
+            platform: linux/s390x
+          - arch: riscv64
+            platform: linux/riscv64
+    runs-on: ubuntu-26.04
+    timeout-minutes: 360
+    steps:
+      - name: Check out build scripts
+        uses: actions/checkout@v4
+
+      - name: Enable QEMU user-mode emulation
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm,ppc64le,s390x,riscv64
+
+      - name: Build inside the target Ubuntu 26.04 container
+        env:
+          FFMPEG_VERSION: ${{ github.event.inputs.ffmpeg_version || github.ref_name }}
+          PACKAGE_ARCH: ${{ matrix.arch }}
+          UBUNTU_BASELINE: ${{ env.UBUNTU_BASELINE }}
+          BUILD_JOBS: ${{ env.BUILD_JOBS }}
+          ENABLE_NVENC: '0'
+          NV_CODEC_HEADERS_VERSION: ${{ env.NV_CODEC_HEADERS_VERSION }}
+        run: |
+          docker run --rm             --platform "${{ matrix.platform }}"             --volume "${GITHUB_WORKSPACE}:/workspace"             --workdir /workspace             -e FFMPEG_VERSION             -e PACKAGE_ARCH             -e UBUNTU_BASELINE             -e BUILD_JOBS             -e ENABLE_NVENC             -e NV_CODEC_HEADERS_VERSION             ubuntu:26.04             bash -euc 'bash scripts/install-deps.sh && bash scripts/build.sh'
+
+      - name: Upload architecture-specific artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ffmpeg-full-${{ github.event.inputs.ffmpeg_version || github.ref_name }}-ubuntu${{ env.UBUNTU_BASELINE }}-${{ matrix.arch }}
           path: dist/*
           if-no-files-found: error
           compression-level: 0
           retention-days: 30
 
   release:
-    name: Publish multi-architecture GitHub Release
+    name: Publish seven-architecture GitHub Release
     if: startsWith(github.ref, 'refs/tags/')
-    needs: build
+    needs:
+      - build-native
+      - build-emulated
     runs-on: ubuntu-26.04
     steps:
       - name: Check out installer
