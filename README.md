@@ -1,77 +1,68 @@
-# FFmpeg Custom Full Build — Multi-architecture
+# FFmpeg Custom Full Build — Ubuntu 26.04 / Seven CPU Targets
 
-This repository builds FFmpeg from the official source release and publishes separate Ubuntu packages for:
+This repository builds FFmpeg from an official FFmpeg source release. It creates separate Ubuntu 26.04 packages for seven targets.
 
-| CPU architecture | GitHub Actions runner | Package architecture |
+| Package | CPU / ABI | Build method |
 |---|---|---|
-| 64-bit Intel / AMD | `ubuntu-24.04` | `x86_64` |
-| 64-bit ARM | `ubuntu-24.04-arm` | `aarch64` |
+| amd64 | x86-64 baseline | Native GitHub Actions runner |
+| amd64-v3 | x86-64-v3 (AVX2-class CPUs) | Native GitHub Actions runner |
+| arm64 | AArch64 | Native ARM64 GitHub Actions runner |
+| armhf | 32-bit ARM hard-float / ARMv7 | QEMU emulation |
+| ppc64el | 64-bit little-endian PowerPC, POWER9 baseline | QEMU emulation |
+| s390x | IBM Z, z15 baseline | QEMU emulation |
+| riscv64 | 64-bit RISC-V | QEMU emulation |
 
-Both builds target Ubuntu 24.04 as the minimum baseline. The installer accepts Ubuntu 24.04 and 26.04. The packages include `ffmpeg`, `ffprobe`, `ffplay`, FFmpeg shared libraries, bundled non-glibc runtime dependencies, build configuration and feature inventories.
+## Build and publish
 
-## 1. Create the GitHub repository
+1. Open **Actions → Build FFmpeg Full (Ubuntu 26.04 / seven architectures)**.
+2. Select **Run workflow** and enter an official FFmpeg release version, such as 9.1.
+3. The workflow builds native and QEMU targets in parallel. It uploads one artifact per target.
+4. To publish successful builds as a permanent GitHub Release, push a tag that matches an official FFmpeg source release:
 
-1. Create a repository on GitHub.
-2. Upload all files and folders in this project to its root. Keep `.github/workflows/build.yml` in that exact path.
-3. In **Settings → Actions → General**, allow workflows to create releases if your repository policy requires it. The workflow has `contents: write` permission.
+    git tag v9.1
+    git push origin v9.1
 
-## 2. Build both architectures
+The tag starts all seven build jobs. The release job runs only after every target build succeeds. It publishes packages, SHA256 checksums, build inventories and the installer.
 
-Open **Actions → Build FFmpeg Full (multi-architecture) → Run workflow** and enter the FFmpeg release version.
+QEMU targets use emulation. They can take much longer than native builds. They are target-architecture builds, not x86 binaries renamed for another CPU.
 
-The workflow starts two native builds in parallel. Each build uploads a separate artifact. For a permanent GitHub Release, push a version tag:
+## Install on an Ubuntu VPS
 
-```bash
-git tag v9.1
-git push origin v9.1
-```
+The installer detects the CPU architecture, selects the matching package, downloads it from the latest GitHub Release, verifies its SHA256 checksum and installs it.
 
-The release contains architecture-specific `.tar.gz` packages, SHA256 files, build inventories, and the installer. The tag must match the FFmpeg source release available at `https://ffmpeg.org/releases/`.
+    curl -fsSL https://raw.githubusercontent.com/iNickFery/FFmpeg/main/installer/install.sh -o install-ffmpeg.sh
+    sudo FFMPEG_REPO="iNickFery/FFmpeg" bash install-ffmpeg.sh
 
-## 3. Install automatically on a VPS
+To install a specific release:
 
-The installer detects the CPU architecture (`x86_64` or `aarch64`), checks Ubuntu, selects the matching asset from the latest GitHub Release, downloads it, verifies SHA256, and installs it.
+    sudo FFMPEG_REPO="iNickFery/FFmpeg" FFMPEG_VERSION="9.1" bash install-ffmpeg.sh
 
-Set your repository once in the command. Replace `OWNER/REPOSITORY` with your GitHub repository path:
+The package baseline is Ubuntu 26.04. The installer rejects other Ubuntu versions. It installs into /opt/ffmpeg-full and creates command links in /usr/local/bin. It keeps the previous installation as a timestamped backup.
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/OWNER/REPOSITORY/main/installer/install.sh -o install-ffmpeg.sh
-sudo FFMPEG_REPO="OWNER/REPOSITORY" bash install-ffmpeg.sh
-```
+On x86-64, the installer checks CPU flags. It selects amd64-v3 when the CPU and operating system support the required instruction set. Otherwise, it selects amd64. If the v3 asset is not present, it falls back to amd64.
 
-To install a specific release instead of the latest release:
+## Feature set
 
-```bash
-sudo FFMPEG_REPO="OWNER/REPOSITORY" FFMPEG_VERSION="9.1" bash install-ffmpeg.sh
-```
+The build leaves FFmpeg's normal internal components enabled. It enables external libraries when development packages are available for the target architecture. These include x264, x265, libvpx, LAME, Opus, Vorbis, ASS subtitles, FreeType, Fontconfig, FriBidi, AV1 libraries, image codecs, audio filters, streaming protocols, Vulkan and several hardware interfaces.
 
-The installer supports Ubuntu 24.04 and 26.04. It installs into `/opt/ffmpeg-full` and creates command links in `/usr/local/bin`. It keeps the previous installation as a timestamped backup.
+Some libraries are not available for every Ubuntu architecture. Optional dependencies are detected per target. Each build writes build-info-ARCH.txt, which records the configure flags, encoders, decoders, filters, formats and protocols that are actually available. Use this inventory as the source of truth for each package.
 
-## 4. Supported architectures and operating systems
+The build includes ffmpeg, ffprobe, ffplay and their shared-library dependencies. It bundles non-glibc runtime libraries. It does not bundle the operating-system C library, kernel drivers or GPU drivers.
 
-- `x86_64`: 64-bit Intel/AMD Linux.
-- `aarch64`: 64-bit ARM Linux.
-- Ubuntu 24.04 and Ubuntu 26.04 are supported by this package baseline.
-- Other CPU architectures and distributions fail with a clear message. They need their own native build job and compatibility baseline.
+## Hardware acceleration
 
-The workflow uses native runners. This avoids unreliable cross-compilation and ensures each package is built for its actual CPU architecture. It does not create 32-bit ARM, RISC-V, PowerPC or Windows/macOS builds.
+NVIDIA NVENC/NVDEC headers are enabled in native amd64, amd64-v3 and arm64 builds. Actual use requires a compatible NVIDIA GPU and a suitable driver on the VPS.
 
-## 5. Build contents
+VAAPI, VDPAU, Vulkan, Intel and other hardware interfaces are enabled only when their development libraries are available. A compiled interface does not mean the VPS has compatible hardware or drivers.
 
-The build leaves FFmpeg's normal internal components enabled and enables a broad set of external codecs, filters, protocols and device backends when their development libraries are available. It requires common libraries including x264, x265, libvpx, MP3, Opus, Vorbis, ASS subtitles, FreeType, Fontconfig, FriBidi and SDL2. Optional libraries are detected at build time. `build-info-<arch>.txt` records the actual configuration and available encoders, decoders, filters, formats and protocols for each architecture.
+## CPU baseline notes
 
-NVENC/NVDEC support is compiled from NVIDIA codec headers. Actual use requires a compatible NVIDIA GPU and driver on the VPS. Hardware backends are not guaranteed to exist on every CPU or hosted runner. A package only claims the features shown in its build inventory.
+- amd64-v3 needs AVX, AVX2, BMI1, BMI2, F16C, FMA, MOVBE and LZCNT/ABM support. Do not install it on an older x86-64 CPU.
+- ppc64el targets POWER9 or newer.
+- s390x targets z15 or newer.
+- armhf requires a 32-bit ARM hard-float userspace.
+- riscv64 uses the Ubuntu 26.04 compiler baseline.
 
-## 6. Licensing
+## Licensing
 
-This configuration enables GPL and version-3 components. It does not enable `--enable-nonfree` and does not include `libfdk-aac`. FFmpeg and third-party libraries have separate license and redistribution terms. Review and comply with those terms when you distribute the binaries.
-
-## Repository layout
-
-```text
-.github/workflows/build.yml   Multi-architecture build and release workflow
-scripts/install-deps.sh       Build dependencies
-scripts/build.sh              FFmpeg build, tests and package creation
-scripts/bundle-runtime.sh     Bundle non-glibc runtime libraries
-installer/install.sh          Auto-detecting VPS installer
-```
+The build enables GPL and version-3 components. It does not enable --enable-nonfree and does not include libfdk-aac. FFmpeg and each third-party library have their own license and redistribution conditions. Review those conditions before distributing packages.
