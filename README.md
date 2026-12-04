@@ -68,6 +68,12 @@ the upstream project does not compile there. FFmpeg enables each integration onl
 when its required pkg-config module is present. The per-architecture build
 inventory is authoritative.
 
+To include standalone AV2 reference tools in a package, set
+`ENABLE_AV2_REFERENCE=1` for both the dependency-install and FFmpeg build
+steps. This builds AVM and bundles `avmenc` and `avmdec` into the package.
+AVM is built only on request because it is a large experimental reference
+implementation. It is not exposed through FFmpeg's `-c:v` interface.
+
 AV2's AVM reference software is a separate project. FFmpeg 9.1 does not expose
 an AVM encoder/decoder configure option, so AVM must not be reported as an
 FFmpeg encoder or decoder. ECM and NNVC are research work and are not treated
