@@ -49,6 +49,34 @@ Some libraries are not available for every Ubuntu architecture. Optional depende
 
 The build includes ffmpeg, ffprobe, ffplay and their shared-library dependencies. It bundles non-glibc runtime libraries. It does not bundle the operating-system C library, kernel drivers or GPU drivers.
 
+## Advanced video codecs
+
+The build also attempts to build and enable these upstream integrations when they
+compile on the target architecture:
+
+| Standard | Component | FFmpeg integration |
+|---|---|---|
+| H.266 / VVC | VVenC | `libvvenc` encoder |
+| MPEG-5 EVC | XEVE / XEVD | `libxeve` encoder and `libxevd` decoder |
+| AV2 | AOMedia AVM | Separate reference encoder/decoder; not an FFmpeg 9.1 codec wrapper |
+| LCEVC | FFmpeg LCEVC bitstream tools | Bitstream/filter support only; this does not add a general-purpose LCEVC encoder |
+| ECM / NNVC | Research reference software | Not production FFmpeg codecs; no supported FFmpeg wrapper is claimed |
+
+VVenC, XEVE and XEVD are built from their upstream repositories by
+`scripts/build-extra-codecs.sh`. Their build can be skipped on a CPU target if
+the upstream project does not compile there. FFmpeg enables each integration only
+when its required pkg-config module is present. The per-architecture build
+inventory is authoritative.
+
+AV2's AVM reference software is a separate project. FFmpeg 9.1 does not expose
+an AVM encoder/decoder configure option, so AVM must not be reported as an
+FFmpeg encoder or decoder. ECM and NNVC are research work and are not treated
+as supported production codecs by this build.
+
+LCEVC is also not equivalent to a standalone encoder integration. The presence
+of LCEVC bitstream/filter handling does not mean that FFmpeg can create an
+LCEVC enhancement stream from ordinary video.
+
 ## Hardware acceleration
 
 NVIDIA NVENC/NVDEC headers are enabled in native amd64, amd64-v3 and arm64 builds. Actual use requires a compatible NVIDIA GPU and a suitable driver on the VPS.
