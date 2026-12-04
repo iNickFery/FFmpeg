@@ -158,7 +158,7 @@ libopenmpt|--enable-libopenmpt
 libgme|--enable-libgme
 libmysofa|--enable-libmysofa
 libbs2b|--enable-libbs2b
-libchromaprint|--enable-libchromaprint
+chromaprint|--enable-chromaprint
 libxml-2.0|--enable-libxml2
 libbluray|--enable-libbluray
 libcdio_paranoia|--enable-libcdio
