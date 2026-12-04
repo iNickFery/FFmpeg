@@ -34,6 +34,17 @@ if [[ "${ID:-}" != ubuntu || "${VERSION_ID:-}" != "$UBUNTU_BASELINE" ]]; then
   exit 1
 fi
 
+# Install XZ support when possible. If this fails, use the .tar.gz fallback.
+if ! command -v xz >/dev/null 2>&1; then
+  echo "Installing XZ support (xz-utils)..."
+  if command -v apt-get >/dev/null 2>&1; then
+    apt-get update && apt-get install -y --no-install-recommends xz-utils \
+      || echo "Could not install xz-utils; will use .tar.gz if available."
+  else
+    echo "apt-get is unavailable; will use .tar.gz if available."
+  fi
+fi
+
 detect_amd64_v3() {
   python3 - <<'PY'
 required = {"avx", "avx2", "bmi1", "bmi2", "f16c", "fma", "movbe"}
@@ -105,60 +116,115 @@ trap cleanup EXIT
 printf 'Finding FFmpeg release for Ubuntu %s / %s...\n' "$UBUNTU_BASELINE" "$ARCH"
 curl --fail --silent --show-error --location --retry 3   -H 'Accept: application/vnd.github+json'   "$RELEASE_API" -o "$TMP_DIR/release.json"
 
-python3 - "$TMP_DIR/release.json" "$UBUNTU_BASELINE" "${CANDIDATE_ARCHES[*]}" "$TMP_DIR" <<'PY'
+python3 - "$TMP_DIR/release.json" "$UBUNTU_BASELINE" "\${CANDIDATE_ARCHES[*]}" "$TMP_DIR" <<'PY'
 import json, pathlib, sys
 metadata = json.loads(pathlib.Path(sys.argv[1]).read_text())
 baseline = sys.argv[2]
-candidates = sys.argv[3].split()
+architectures = sys.argv[3].split()
 out = pathlib.Path(sys.argv[4])
 assets = metadata.get("assets", [])
-selected = None
-for arch in candidates:
-    suffix = f"-ubuntu{baseline}-{arch}-full.tar.gz"
-    selected = next(
-        (asset for asset in assets
-         if asset["name"].startswith("ffmpeg-") and asset["name"].endswith(suffix)),
-        None,
-    )
-    if selected:
-        break
-if selected is None:
+candidates = []
+
+# Prefer XZ for each CPU target. Keep tar.gz as a compatibility fallback.
+for arch in architectures:
+    for extension in ("tar.xz", "tar.gz"):
+        suffix = f"-ubuntu{baseline}-{arch}-full.{extension}"
+        package = next(
+            (asset for asset in assets
+             if asset["name"].startswith("ffmpeg-")
+             and asset["name"].endswith(suffix)),
+            None,
+        )
+        if package is None:
+            continue
+        checksum = next(
+            (asset for asset in assets
+             if asset["name"] == package["name"] + ".sha256"),
+            None,
+        )
+        if checksum is None:
+            print(f"Skipping {package['name']}: checksum asset is missing", file=sys.stderr)
+            continue
+        candidates.append("\t".join((
+            package["name"],
+            package["browser_download_url"],
+            checksum["browser_download_url"],
+        )))
+if not candidates:
     available = "\n".join(
-        asset["name"] for asset in assets if asset["name"].endswith(".tar.gz")
+        asset["name"] for asset in assets
+        if asset["name"].endswith((".tar.xz", ".tar.gz"))
     ) or "(no packages found)"
     raise SystemExit(
-        f"No matching package for Ubuntu {baseline} / {', '.join(candidates)}. "
+        f"No matching package for Ubuntu {baseline} / {', '.join(architectures)}. "
         f"Available packages:\n{available}"
     )
-checksum = next(
-    (asset for asset in assets if asset["name"] == selected["name"] + ".sha256"),
-    None,
-)
-if checksum is None:
-    raise SystemExit(f"Checksum asset missing for {selected['name']}")
-(out / "asset-url.txt").write_text(selected["browser_download_url"])
-(out / "checksum-url.txt").write_text(checksum["browser_download_url"])
-(out / "asset-name.txt").write_text(selected["name"])
+(out / "package-candidates.tsv").write_text("\n".join(candidates) + "\n")
 (out / "release-tag.txt").write_text(metadata.get("tag_name", "unknown"))
 PY
 
-ARCHIVE_NAME="$(cat "$TMP_DIR/asset-name.txt")"
-curl --fail --location --retry 3 "$(cat "$TMP_DIR/asset-url.txt")" -o "$TMP_DIR/$ARCHIVE_NAME"
-curl --fail --location --retry 3 "$(cat "$TMP_DIR/checksum-url.txt")" -o "$TMP_DIR/$ARCHIVE_NAME.sha256"
-(
-  cd "$TMP_DIR"
-  sha256sum --check "$ARCHIVE_NAME.sha256"
-)
-
 mkdir -p "$TMP_DIR/extracted"
-tar -xzf "$TMP_DIR/$ARCHIVE_NAME" -C "$TMP_DIR/extracted"
-NEW_PREFIX="$TMP_DIR/extracted/opt/ffmpeg-full"
-for executable in ffmpeg ffprobe ffplay; do
-  [[ -x "$NEW_PREFIX/bin/$executable" ]] || {
-    echo "Package is missing $executable." >&2
-    exit 1
-  }
-done
+ARCHIVE_NAME=""
+NEW_PREFIX=""
+while IFS=$'\t' read -r candidate_name candidate_url checksum_url; do
+  if [[ "$candidate_name" == *.tar.xz ]] && ! command -v xz >/dev/null 2>&1; then
+    echo "Skipping $candidate_name: XZ support is not available."
+    continue
+  fi
+
+  echo "Trying package: $candidate_name"
+  if ! curl --fail --silent --show-error --location --retry 2 \
+      "$candidate_url" -o "$TMP_DIR/$candidate_name"; then
+    echo "Download failed for $candidate_name; trying the next format."
+    continue
+  fi
+  if ! curl --fail --silent --show-error --location --retry 2 \
+      "$checksum_url" -o "$TMP_DIR/$candidate_name.sha256"; then
+    echo "Checksum download failed for $candidate_name; trying the next format."
+    continue
+  fi
+  if ! (cd "$TMP_DIR" && sha256sum --check "$candidate_name.sha256"); then
+    echo "Checksum validation failed for $candidate_name; trying the next format."
+    continue
+  fi
+
+  rm -rf "$TMP_DIR/extracted"
+  mkdir -p "$TMP_DIR/extracted"
+  if [[ "$candidate_name" == *.tar.xz ]]; then
+    if ! tar -xJf "$TMP_DIR/$candidate_name" -C "$TMP_DIR/extracted"; then
+      echo "Could not extract $candidate_name; trying the .tar.gz fallback."
+      continue
+    fi
+  else
+    if ! tar -xzf "$TMP_DIR/$candidate_name" -C "$TMP_DIR/extracted"; then
+      echo "Could not extract $candidate_name; trying the next package."
+      continue
+    fi
+  fi
+
+  candidate_prefix="$TMP_DIR/extracted/opt/ffmpeg-full"
+  package_valid=true
+  for executable in ffmpeg ffprobe ffplay; do
+    if [[ ! -x "$candidate_prefix/bin/$executable" ]]; then
+      package_valid=false
+      break
+    fi
+  done
+  if [[ "$package_valid" != true ]]; then
+    echo "Package $candidate_name is incomplete; trying the next format."
+    continue
+  fi
+
+  ARCHIVE_NAME="$candidate_name"
+  NEW_PREFIX="$candidate_prefix"
+  break
+done < "$TMP_DIR/package-candidates.tsv"
+
+if [[ -z "$ARCHIVE_NAME" || -z "$NEW_PREFIX" ]]; then
+  echo "Could not download, verify, and extract any compatible FFmpeg package." >&2
+  exit 1
+fi
+echo "Using verified package: $ARCHIVE_NAME"
 
 BACKUP=""
 mkdir -p /opt
@@ -185,7 +251,7 @@ if ! "$INSTALL_DIR/bin/ffmpeg" -hide_banner -version >/dev/null ||    ! "$INSTAL
   exit 1
 fi
 
-printf '\nInstalled %s for Ubuntu %s / %s\n' "$(cat "$TMP_DIR/release-tag.txt")" "$UBUNTU_BASELINE" "$ARCH"
+printf '\nInstalled %s (%s) for Ubuntu %s / %s\n' "$(cat "$TMP_DIR/release-tag.txt")" "$ARCHIVE_NAME" "$UBUNTU_BASELINE" "$ARCH"
 printf 'FFmpeg:  '; ffmpeg -hide_banner -version | head -n 1
 printf 'FFprobe: '; ffprobe -hide_banner -version | head -n 1
 printf 'FFplay:  '; ffplay -hide_banner -version | head -n 1
