@@ -33,6 +33,9 @@ is_core_system_library() {
 
 declare -A SEEN=()
 QUEUE=("$BINDIR/ffmpeg" "$BINDIR/ffprobe" "$BINDIR/ffplay")
+for optional_tool in avmenc avmdec; do
+  [[ -x "$BINDIR/$optional_tool" ]] && QUEUE+=("$BINDIR/$optional_tool")
+done
 shopt -s nullglob
 for library in "$LIBDIR"/*.so "$LIBDIR"/*.so.*; do
   [[ -f "$library" ]] && QUEUE+=("$library")
@@ -88,7 +91,8 @@ for executable in ffmpeg ffprobe ffplay; do
 done
 
 # Confirm there are no unresolved ELF dependencies after bundling.
-for executable in ffmpeg ffprobe ffplay; do
+for executable in ffmpeg ffprobe ffplay avmenc avmdec; do
+  [[ -x "$BINDIR/$executable" ]] || continue
   output="$(ldd "$BINDIR/$executable")"
   if grep -q 'not found' <<<"$output"; then
     echo "Unresolved dependency remains in $executable:" >&2
