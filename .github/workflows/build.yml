@@ -85,7 +85,7 @@ jobs:
 
   release-native:
     name: Publish native builds (amd64 / amd64-v3 / arm64)
-    if: startsWith(github.ref, 'refs/tags/')
+    if: ${{ success() && (startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch') }}
     needs:
       - build-native
     runs-on: ubuntu-26.04
@@ -106,7 +106,8 @@ jobs:
       - name: Publish native assets to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          name: FFmpeg Full ${{ github.ref_name }}
+          tag_name: ${{ github.event_name == 'workflow_dispatch' && format('ffmpeg-{0}-ubuntu{1}-build-{2}', inputs.ffmpeg_version, env.UBUNTU_BASELINE, github.run_number) || github.ref_name }}
+          name: FFmpeg Full ${{ github.event_name == 'workflow_dispatch' && inputs.ffmpeg_version || github.ref_name }}
           generate_release_notes: true
           files: |
             release-assets/*.tar.gz
@@ -116,4 +117,3 @@ jobs:
             release-assets/*.sha256
             release-assets/build-info-*.txt
             release-assets/install.sh
-
