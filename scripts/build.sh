@@ -284,11 +284,42 @@ mkdir -p "$DIST_DIR"
   "$ROOTFS$PREFIX/bin/ffmpeg" -hide_banner -protocols
 } > "$DIST_DIR/build-info-$PACKAGE_ARCH.txt" 2>&1
 
-ARCHIVE_NAME="ffmpeg-$FFMPEG_VERSION-ubuntu$UBUNTU_BASELINE-$PACKAGE_ARCH-full.tar.gz"
-tar -C "$ROOTFS" -czf "$DIST_DIR/$ARCHIVE_NAME" opt
+ARCHIVE_BASE="ffmpeg-$FFMPEG_VERSION-ubuntu$UBUNTU_BASELINE-$PACKAGE_ARCH-full"
+ARCHIVE_GZ="$ARCHIVE_BASE.tar.gz"
+ARCHIVE_ZIP="$ARCHIVE_BASE.zip"
+ARCHIVE_ZST="$ARCHIVE_BASE.tar.zst"
+ARCHIVE_XZ="$ARCHIVE_BASE.tar.xz"
+
+# Keep the legacy tar.gz package for the existing installer. Create all
+# additional formats from the same installed root filesystem.
+tar -C "$ROOTFS" -czf "$DIST_DIR/$ARCHIVE_GZ" opt
+(
+  cd "$ROOTFS"
+  zip -r -9 -y "$DIST_DIR/$ARCHIVE_ZIP" opt
+)
+tar -C "$ROOTFS" -cf - opt | zstd -19 -T2 -o "$DIST_DIR/$ARCHIVE_ZST"
+tar -C "$ROOTFS" -cf - opt | xz -9e -T2 -c > "$DIST_DIR/$ARCHIVE_XZ"
+
 (
   cd "$DIST_DIR"
-  sha256sum "$ARCHIVE_NAME" > "$ARCHIVE_NAME.sha256"
+  sha256sum "$ARCHIVE_GZ" > "$ARCHIVE_GZ.sha256"
+  sha256sum "$ARCHIVE_ZIP" > "$ARCHIVE_ZIP.sha256"
+  sha256sum "$ARCHIVE_ZST" > "$ARCHIVE_ZST.sha256"
+  sha256sum "$ARCHIVE_XZ" > "$ARCHIVE_XZ.sha256"
 )
 
-echo "Build complete: $DIST_DIR/$ARCHIVE_NAME"
+echo
+echo "=== Package sizes ==="
+for archive in "$ARCHIVE_GZ" "$ARCHIVE_ZIP" "$ARCHIVE_ZST" "$ARCHIVE_XZ"; do
+  bytes="$(stat -c '%s' "$DIST_DIR/$archive")"
+  human="$(numfmt --to=iec-i --suffix=B "$bytes")"
+  printf '%-58s %12s bytes (%s)\n' "$archive" "$bytes" "$human"
+done
+
+echo
+echo "=== SHA256 checksums ==="
+cat "$DIST_DIR/$ARCHIVE_GZ.sha256" "$DIST_DIR/$ARCHIVE_ZIP.sha256" \
+    "$DIST_DIR/$ARCHIVE_ZST.sha256" "$DIST_DIR/$ARCHIVE_XZ.sha256"
+
+echo
+echo "Build complete. Packages and checksums are in: $DIST_DIR"
