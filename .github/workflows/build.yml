@@ -77,7 +77,7 @@ jobs:
       - name: Upload architecture-specific artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ffmpeg-full-${{ github.event.inputs.ffmpeg_version || github.ref_name }}-ubuntu${{ env.UBUNTU_BASELINE }}-${{ matrix.arch }}
+          name: ffmpeg-native-${{ github.event.inputs.ffmpeg_version || github.ref_name }}-ubuntu${{ env.UBUNTU_BASELINE }}-${{ matrix.arch }}
           path: dist/*
           if-no-files-found: error
           compression-level: 0
@@ -130,34 +130,33 @@ jobs:
       - name: Upload architecture-specific artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ffmpeg-full-${{ github.event.inputs.ffmpeg_version || github.ref_name }}-ubuntu${{ env.UBUNTU_BASELINE }}-${{ matrix.arch }}
+          name: ffmpeg-emulated-${{ github.event.inputs.ffmpeg_version || github.ref_name }}-ubuntu${{ env.UBUNTU_BASELINE }}-${{ matrix.arch }}
           path: dist/*
           if-no-files-found: error
           compression-level: 0
           retention-days: 30
 
-  release:
-    name: Publish seven-architecture GitHub Release
+  release-native:
+    name: Publish native builds (amd64 / amd64-v3 / arm64)
     if: startsWith(github.ref, 'refs/tags/')
     needs:
       - build-native
-      - build-emulated
     runs-on: ubuntu-26.04
     steps:
       - name: Check out installer
         uses: actions/checkout@v4
 
-      - name: Download all architecture packages
+      - name: Download native architecture packages
         uses: actions/download-artifact@v4
         with:
-          pattern: ffmpeg-full-*
+          pattern: ffmpeg-native-*
           path: release-assets
           merge-multiple: true
 
       - name: Add auto-detecting installer
         run: cp installer/install.sh release-assets/install.sh
 
-      - name: Publish release assets
+      - name: Publish native assets to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           name: FFmpeg Full ${{ github.ref_name }}
@@ -170,3 +169,31 @@ jobs:
             release-assets/*.sha256
             release-assets/build-info-*.txt
             release-assets/install.sh
+
+  release-emulated:
+    name: Publish emulated builds (armhf / ppc64el / s390x / riscv64)
+    if: startsWith(github.ref, 'refs/tags/')
+    needs:
+      - build-emulated
+      - release-native
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Download emulated architecture packages
+        uses: actions/download-artifact@v4
+        with:
+          pattern: ffmpeg-emulated-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Append emulated assets to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: FFmpeg Full ${{ github.ref_name }}
+          generate_release_notes: false
+          files: |
+            release-assets/*.tar.gz
+            release-assets/*.zip
+            release-assets/*.tar.zst
+            release-assets/*.tar.xz
+            release-assets/*.sha256
+            release-assets/build-info-*.txt
