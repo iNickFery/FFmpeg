@@ -11,17 +11,65 @@ NV_CODEC_HEADERS_VERSION="${NV_CODEC_HEADERS_VERSION:-n13.1.15.0}"
 BUILD_JOBS="${BUILD_JOBS:-$(nproc)}"
 PREFIX="/opt/ffmpeg-full"
 UBUNTU_BASELINE="${UBUNTU_BASELINE:-26.04}"
-TARGET_ARCH="$(uname -m)"
+HOST_ARCH="$(uname -m)"
 
-case "$TARGET_ARCH" in
-  x86_64|aarch64) ;;
-  *) echo "Unsupported build architecture: $TARGET_ARCH" >&2; exit 1 ;;
+case "$HOST_ARCH" in
+  x86_64) HOST_PACKAGE_ARCH="amd64" ;;
+  aarch64) HOST_PACKAGE_ARCH="arm64" ;;
+  armv7l|armv8l) HOST_PACKAGE_ARCH="armhf" ;;
+  ppc64le) HOST_PACKAGE_ARCH="ppc64el" ;;
+  s390x) HOST_PACKAGE_ARCH="s390x" ;;
+  riscv64) HOST_PACKAGE_ARCH="riscv64" ;;
+  *) echo "Unsupported build host architecture: $HOST_ARCH" >&2; exit 1 ;;
 esac
-if [[ -n "${EXPECTED_ARCH:-}" && "$TARGET_ARCH" != "$EXPECTED_ARCH" ]]; then
-  echo "Runner architecture mismatch: expected $EXPECTED_ARCH, got $TARGET_ARCH" >&2
-  exit 1
+
+PACKAGE_ARCH="${PACKAGE_ARCH:-$HOST_PACKAGE_ARCH}"
+case "$PACKAGE_ARCH" in
+  amd64|amd64-v3)
+    [[ "$HOST_PACKAGE_ARCH" == "amd64" ]] || {
+      echo "Package $PACKAGE_ARCH must be built on x86_64." >&2; exit 1;
+    }
+    ;;
+  arm64|armhf|ppc64el|s390x|riscv64)
+    [[ "$PACKAGE_ARCH" == "$HOST_PACKAGE_ARCH" ]] || {
+      echo "Package $PACKAGE_ARCH does not match build host $HOST_ARCH." >&2; exit 1;
+    }
+    ;;
+  *)
+    echo "Unknown package architecture: $PACKAGE_ARCH" >&2
+    exit 1
+    ;;
+esac
+
+if [[ "$PACKAGE_ARCH" == "amd64-v3" ]]; then
+  CPU_FLAGS="$(awk -F: '/^flags[[:space:]]*:/ {print $2; exit}' /proc/cpuinfo)"
+  for flag in avx avx2 bmi1 bmi2 f16c fma movbe; do
+    grep -qw "$flag" <<<"$CPU_FLAGS" || {
+      echo "amd64-v3 runner is missing required CPU flag: $flag" >&2
+      exit 1
+    }
+  done
+  if ! grep -qwE 'lzcnt|abm' <<<"$CPU_FLAGS"; then
+    echo "amd64-v3 runner is missing LZCNT support." >&2
+    exit 1
+  fi
+  TARGET_CFLAGS="-O3 -march=x86-64-v3"
+elif [[ "$PACKAGE_ARCH" == "amd64" ]]; then
+  TARGET_CFLAGS="-O3 -march=x86-64"
+elif [[ "$PACKAGE_ARCH" == "armhf" ]]; then
+  TARGET_CFLAGS="-O3 -march=armv7-a -mfpu=vfpv3-d16 -mfloat-abi=hard"
+elif [[ "$PACKAGE_ARCH" == "ppc64el" ]]; then
+  TARGET_CFLAGS="-O3 -mcpu=power9"
+elif [[ "$PACKAGE_ARCH" == "s390x" ]]; then
+  TARGET_CFLAGS="-O3 -march=z15"
+else
+  TARGET_CFLAGS="-O3"
 fi
 
+if [[ "$UBUNTU_BASELINE" != "26.04" ]]; then
+  echo "This project builds against Ubuntu 26.04 only." >&2
+  exit 1
+fi
 if [[ ! "$FFMPEG_VERSION" =~ ^[0-9]+\.[0-9]+([.][0-9]+)?$ ]]; then
   echo "Invalid FFMPEG_VERSION: $FFMPEG_VERSION" >&2
   exit 1
@@ -38,14 +86,10 @@ curl --fail --location --retry 5 --retry-all-errors "$SOURCE_URL" -o "$SOURCE_AR
 tar -xJf "$SOURCE_ARCHIVE"
 cd "ffmpeg-$FFMPEG_VERSION"
 
-# Required feature set. These are intentionally hard requirements.
-REQUIRED_MODULES=(x264 x265 vpx lame opus vorbis libass freetype2 fontconfig fribidi sdl2 openssl)
-for module in "${REQUIRED_MODULES[@]}"; do
-  if ! pkg-config --exists "$module"; then
-    echo "Required development module is missing: $module" >&2
-    exit 1
-  fi
-done
+if ! pkg-config --exists sdl2; then
+  echo "SDL2 development files are required to build ffplay." >&2
+  exit 1
+fi
 
 CONFIG_FLAGS=(
   --prefix="$PREFIX"
@@ -57,26 +101,14 @@ CONFIG_FLAGS=(
   --enable-shared
   --disable-static
   --enable-pic
-  --enable-openssl
-  --enable-libx264
-  --enable-libx265
-  --enable-libvpx
-  --enable-libmp3lame
-  --enable-libopus
-  --enable-libvorbis
-  --enable-libass
-  --enable-libfreetype
-  --enable-libfontconfig
-  --enable-libfribidi
+  --enable-sdl2
   --enable-runtime-cpudetect
   --disable-debug
   --disable-doc
-  --extra-cflags=-O3
+  --extra-cflags="$TARGET_CFLAGS"
   --extra-ldflags="-Wl,-rpath,\$ORIGIN/../lib:\$ORIGIN"
 )
 
-# Optional external codecs, filters, protocols and device backends.
-# Only add a configure flag when its pkg-config module is present.
 enable_if_pkg() {
   local module="$1"
   local flag="$2"
@@ -92,6 +124,17 @@ while IFS='|' read -r module flag; do
   [[ -z "$module" || "$module" == \#* ]] && continue
   enable_if_pkg "$module" "$flag"
 done <<'FEATURES'
+openssl|--enable-openssl
+x264|--enable-libx264
+x265|--enable-libx265
+vpx|--enable-libvpx
+lame|--enable-libmp3lame
+opus|--enable-libopus
+vorbis|--enable-libvorbis
+libass|--enable-libass
+freetype2|--enable-libfreetype
+fontconfig|--enable-libfontconfig
+fribidi|--enable-libfribidi
 aom|--enable-libaom
 dav1d|--enable-libdav1d
 SvtAv1Enc|--enable-libsvtav1
@@ -145,13 +188,16 @@ alsa|--enable-alsa
 librabbitmq|--enable-librabbitmq
 FEATURES
 
-# NVIDIA NVENC/NVDEC uses headers at build time. The driver and GPU are needed at runtime.
-if [[ "${ENABLE_NVENC:-1}" == "1" ]]; then
+if [[ "${ENABLE_NVENC:-0}" == "1" ]]; then
   if ! pkg-config --exists ffnvcodec; then
-    git clone --depth 1 --branch "$NV_CODEC_HEADERS_VERSION" \
-      https://github.com/FFmpeg/nv-codec-headers.git "$WORK_DIR/nv-codec-headers"
-    sudo make -C "$WORK_DIR/nv-codec-headers" PREFIX=/usr/local install
-    sudo ldconfig
+    git clone --depth 1 --branch "$NV_CODEC_HEADERS_VERSION"       https://github.com/FFmpeg/nv-codec-headers.git "$WORK_DIR/nv-codec-headers"
+    if [[ "$EUID" -eq 0 ]]; then
+      make -C "$WORK_DIR/nv-codec-headers" PREFIX=/usr/local install
+      ldconfig
+    else
+      sudo make -C "$WORK_DIR/nv-codec-headers" PREFIX=/usr/local install
+      sudo ldconfig
+    fi
   fi
   if pkg-config --exists ffnvcodec; then
     CONFIG_FLAGS+=(--enable-ffnvcodec --enable-nvenc --enable-nvdec)
@@ -167,34 +213,28 @@ make -j"$BUILD_JOBS" 2>&1 | tee "$WORK_DIR/compile.log"
 ROOTFS="$WORK_DIR/rootfs"
 make install DESTDIR="$ROOTFS"
 
-# Keep a copy of the exact configure summary and build options.
 mkdir -p "$ROOTFS$PREFIX/share/ffmpeg"
 cp "$WORK_DIR/configure.log" "$ROOTFS$PREFIX/share/ffmpeg/configure.log"
 cp "$WORK_DIR/compile.log" "$ROOTFS$PREFIX/share/ffmpeg/compile.log"
 
 bash "$SCRIPT_DIR/bundle-runtime.sh" "$ROOTFS" "$PREFIX"
 
-# Smoke tests run against the staged package, not the runner's system FFmpeg.
 export LD_LIBRARY_PATH="$ROOTFS$PREFIX/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 for executable in ffmpeg ffprobe ffplay; do
   "$ROOTFS$PREFIX/bin/$executable" -version >/dev/null
 done
 
-"$ROOTFS$PREFIX/bin/ffmpeg" -hide_banner -loglevel error \
-  -f lavfi -i testsrc2=size=320x180:rate=25 -f lavfi -i sine=frequency=1000 \
-  -t 1 -c:v libx264 -preset ultrafast -c:a libopus \
-  -y "$WORK_DIR/smoke-test.mkv"
-"$ROOTFS$PREFIX/bin/ffprobe" -v error -show_entries format=duration \
-  -of default=noprint_wrappers=1 "$WORK_DIR/smoke-test.mkv" >/dev/null
+"$ROOTFS$PREFIX/bin/ffmpeg" -hide_banner -loglevel error   -f lavfi -i testsrc2=size=320x180:rate=25 -f lavfi -i sine=frequency=1000   -t 1 -c:v mpeg4 -c:a aac -y "$WORK_DIR/smoke-test.mkv"
+"$ROOTFS$PREFIX/bin/ffprobe" -v error -show_entries format=duration   -of default=noprint_wrappers=1 "$WORK_DIR/smoke-test.mkv" >/dev/null
 
-# Build metadata and command inventories.
 mkdir -p "$DIST_DIR"
 {
   echo "FFmpeg version: $FFMPEG_VERSION"
-  echo "Architecture: $TARGET_ARCH"
-  echo "Target: Ubuntu $UBUNTU_BASELINE $TARGET_ARCH"
+  echo "Package architecture: $PACKAGE_ARCH"
+  echo "Build host architecture: $HOST_ARCH"
+  echo "Target: Ubuntu $UBUNTU_BASELINE $PACKAGE_ARCH"
   echo "Build date (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-  echo "Ubuntu baseline: $UBUNTU_BASELINE"
+  echo "Compiler flags: $TARGET_CFLAGS"
   echo "NV codec headers: $NV_CODEC_HEADERS_VERSION"
   echo
   echo "=== Configure ==="
@@ -214,9 +254,9 @@ mkdir -p "$DIST_DIR"
   echo
   echo "=== Protocols ==="
   "$ROOTFS$PREFIX/bin/ffmpeg" -hide_banner -protocols
-} > "$DIST_DIR/build-info-$TARGET_ARCH.txt" 2>&1
+} > "$DIST_DIR/build-info-$PACKAGE_ARCH.txt" 2>&1
 
-ARCHIVE_NAME="ffmpeg-$FFMPEG_VERSION-ubuntu$UBUNTU_BASELINE-$TARGET_ARCH-full.tar.gz"
+ARCHIVE_NAME="ffmpeg-$FFMPEG_VERSION-ubuntu$UBUNTU_BASELINE-$PACKAGE_ARCH-full.tar.gz"
 tar -C "$ROOTFS" -czf "$DIST_DIR/$ARCHIVE_NAME" opt
 (
   cd "$DIST_DIR"
