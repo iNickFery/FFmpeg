@@ -1,1 +1,91 @@
+name: Build FFmpeg Full (multi-architecture)
 
+on:
+  workflow_dispatch:
+    inputs:
+      ffmpeg_version:
+        description: 'FFmpeg release version (example: 9.1)'
+        required: true
+        default: '9.1'
+        type: string
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ffmpeg-build-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  UBUNTU_BASELINE: '24.04'
+  NV_CODEC_HEADERS_VERSION: n13.1.15.0
+  BUILD_JOBS: '2'
+  ENABLE_NVENC: '1'
+
+jobs:
+  build:
+    name: Ubuntu 24.04 / ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 360
+    env:
+      FFMPEG_VERSION: ${{ github.event.inputs.ffmpeg_version || github.ref_name }}
+      EXPECTED_ARCH: ${{ matrix.arch }}
+    steps:
+      - name: Check out build scripts
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: sudo bash scripts/install-deps.sh
+
+      - name: Build FFmpeg and package runtime libraries
+        run: bash scripts/build.sh
+
+      - name: Upload architecture-specific artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ffmpeg-full-${{ env.FFMPEG_VERSION }}-ubuntu${{ env.UBUNTU_BASELINE }}-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+
+  release:
+    name: Publish multi-architecture GitHub Release
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out installer
+        uses: actions/checkout@v4
+
+      - name: Download all architecture packages
+        uses: actions/download-artifact@v4
+        with:
+          pattern: ffmpeg-full-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Add auto-detecting installer
+        run: cp installer/install.sh release-assets/install.sh
+
+      - name: Publish release assets
+        uses: softprops/action-gh-release@v2
+        with:
+          name: FFmpeg Full ${{ github.ref_name }}
+          generate_release_notes: true
+          files: |
+            release-assets/*.tar.gz
+            release-assets/*.sha256
+            release-assets/build-info-*.txt
+            release-assets/install.sh
