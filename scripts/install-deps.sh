@@ -59,5 +59,8 @@ if [[ "${ENABLE_NVENC:-0}" == "1" ]]; then
   ldconfig
 fi
 
+# Build VVC and EVC libraries from their upstream CMake projects.
+bash "$(dirname -- "${BASH_SOURCE[0]}")/build-extra-codecs.sh"
+
 apt-get clean
 rm -rf /var/lib/apt/lists/*
