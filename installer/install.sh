@@ -128,7 +128,7 @@ trap cleanup EXIT
 printf 'Finding FFmpeg release for Ubuntu %s / %s...\n' "$UBUNTU_BASELINE" "$ARCH"
 curl --fail --silent --show-error --location --retry 3   -H 'Accept: application/vnd.github+json'   "$RELEASE_API" -o "$TMP_DIR/release.json"
 
-python3 - "$TMP_DIR/release.json" "$UBUNTU_BASELINE" "\${CANDIDATE_ARCHES[*]}" "$TMP_DIR" <<'PY'
+python3 - "$TMP_DIR/release.json" "$UBUNTU_BASELINE" "${CANDIDATE_ARCHES[*]}" "$TMP_DIR" <<'PY'
 import json, pathlib, sys
 metadata = json.loads(pathlib.Path(sys.argv[1]).read_text())
 baseline = sys.argv[2]
