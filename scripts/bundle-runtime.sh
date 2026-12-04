@@ -7,6 +7,10 @@ LIBDIR="$ROOTFS$PREFIX/lib"
 BINDIR="$ROOTFS$PREFIX/bin"
 mkdir -p "$LIBDIR"
 
+# Resolve FFmpeg libraries from the staged prefix while scanning dependencies.
+# The binaries have not received their final $ORIGIN RUNPATH yet.
+export LD_LIBRARY_PATH="$LIBDIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+
 for executable in ffmpeg ffprobe ffplay; do
   [[ -x "$BINDIR/$executable" ]] || {
     echo "Missing executable: $BINDIR/$executable" >&2
