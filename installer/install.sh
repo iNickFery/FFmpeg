@@ -132,6 +132,7 @@ python3 - "$TMP_DIR/release.json" "$UBUNTU_BASELINE" "${CANDIDATE_ARCHES[*]}" "$
 import json, pathlib, sys
 metadata = json.loads(pathlib.Path(sys.argv[1]).read_text())
 baseline = sys.argv[2]
+# Parse the space-separated architecture candidates passed by Bash.
 architectures = sys.argv[3].split()
 out = pathlib.Path(sys.argv[4])
 assets = metadata.get("assets", [])
