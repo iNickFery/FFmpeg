@@ -10,7 +10,7 @@ export DEBIAN_FRONTEND=noninteractive
 apt-get update
 
 # Required tools. SDL2 is required for ffplay.
-apt-get install -y --no-install-recommends   autoconf automake build-essential ca-certificates cmake curl   git make nasm patch patchelf pkg-config python3 python3-pip   libsdl2-dev tar texinfo wget xz-utils yasm zlib1g-dev
+apt-get install -y --no-install-recommends   autoconf automake build-essential ca-certificates cmake curl   git make nasm patch patchelf pkg-config python3 python3-pip   libsdl2-dev tar texinfo wget xz-utils zip zstd yasm zlib1g-dev
 
 # Replace the distribution patchelf with a pinned upstream build for this CPU.
 bash "$(dirname -- "${BASH_SOURCE[0]}")/install-patchelf.sh"
