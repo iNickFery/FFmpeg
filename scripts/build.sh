@@ -137,6 +137,9 @@ fontconfig|--enable-libfontconfig
 fribidi|--enable-libfribidi
 aom|--enable-libaom
 dav1d|--enable-libdav1d
+libvvenc|--enable-libvvenc
+xeve|--enable-libxeve
+xevd|--enable-libxevd
 SvtAv1Enc|--enable-libsvtav1
 rav1e|--enable-librav1e
 openh264|--enable-libopenh264
@@ -226,6 +229,20 @@ done
 
 "$ROOTFS$PREFIX/bin/ffmpeg" -hide_banner -loglevel error   -f lavfi -i testsrc2=size=320x180:rate=25 -f lavfi -i sine=frequency=1000   -t 1 -c:v mpeg4 -c:a aac -y "$WORK_DIR/smoke-test.mkv"
 "$ROOTFS$PREFIX/bin/ffprobe" -v error -show_entries format=duration   -of default=noprint_wrappers=1 "$WORK_DIR/smoke-test.mkv" >/dev/null
+
+# Report advanced codec integrations when their external libraries were found.
+for encoder in libvvenc libxeve; do
+  if "$ROOTFS$PREFIX/bin/ffmpeg" -hide_banner -encoders 2>/dev/null | grep -qE "[[:space:]]${encoder}([[:space:]]|$)"; then
+    echo "Advanced encoder available: $encoder"
+  else
+    echo "Advanced encoder unavailable: $encoder"
+  fi
+done
+if "$ROOTFS$PREFIX/bin/ffmpeg" -hide_banner -decoders 2>/dev/null | grep -qE '[[:space:]]libxevd([[:space:]]|$)'; then
+  echo "Advanced decoder available: libxevd"
+else
+  echo "Advanced decoder unavailable: libxevd"
+fi
 
 mkdir -p "$DIST_DIR"
 {
