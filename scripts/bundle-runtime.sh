@@ -86,7 +86,8 @@ done
 while IFS= read -r -d '' elf; do
   patchelf --set-rpath '$ORIGIN' "$elf"
 done < <(find "$LIBDIR" -maxdepth 1 -type f -name '*.so*' -print0)
-for executable in ffmpeg ffprobe ffplay; do
+for executable in ffmpeg ffprobe ffplay avmenc avmdec; do
+  [[ -x "$BINDIR/$executable" ]] || continue
   patchelf --set-rpath '$ORIGIN/../lib:$ORIGIN' "$BINDIR/$executable"
 done
 
