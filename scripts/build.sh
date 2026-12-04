@@ -216,6 +216,12 @@ make -j"$BUILD_JOBS" 2>&1 | tee "$WORK_DIR/compile.log"
 ROOTFS="$WORK_DIR/rootfs"
 make install DESTDIR="$ROOTFS"
 
+# AVM is the AV2 reference software, not an FFmpeg codec wrapper.
+# Build it only when explicitly requested because it is experimental and costly.
+if [[ "${ENABLE_AV2_REFERENCE:-0}" == "1" ]]; then
+  bash "$SCRIPT_DIR/build-av2-reference.sh" "$ROOTFS$PREFIX"
+fi
+
 mkdir -p "$ROOTFS$PREFIX/share/ffmpeg"
 cp "$WORK_DIR/configure.log" "$ROOTFS$PREFIX/share/ffmpeg/configure.log"
 cp "$WORK_DIR/compile.log" "$ROOTFS$PREFIX/share/ffmpeg/compile.log"
@@ -254,6 +260,11 @@ mkdir -p "$DIST_DIR"
   echo "Compiler flags: $TARGET_CFLAGS"
   echo "NV codec headers: $NV_CODEC_HEADERS_VERSION"
   echo
+  if [[ -x "$ROOTFS$PREFIX/bin/avmenc" && -x "$ROOTFS$PREFIX/bin/avmdec" ]]; then
+    echo "=== AV2 reference tools (AVM; standalone, not FFmpeg wrappers) ==="
+    "$ROOTFS$PREFIX/bin/avmenc" --help 2>&1 || true
+    "$ROOTFS$PREFIX/bin/avmdec" --help 2>&1 || true
+  fi
   echo "=== Configure ==="
   "$ROOTFS$PREFIX/bin/ffmpeg" -hide_banner -buildconf
   echo
