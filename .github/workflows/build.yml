@@ -150,6 +150,9 @@ jobs:
           generate_release_notes: true
           files: |
             release-assets/*.tar.gz
+            release-assets/*.zip
+            release-assets/*.tar.zst
+            release-assets/*.tar.xz
             release-assets/*.sha256
             release-assets/build-info-*.txt
             release-assets/install.sh
